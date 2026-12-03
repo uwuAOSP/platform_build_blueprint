@@ -414,7 +414,10 @@ func parseRuleParams(configAny any, scope scope, params *RuleParams) (*ruleDef, 
 		panic(fmt.Sprintf("unexpected blueprint.RemoteEnabledStatus: %#v", params.Remote))
 	}
 
-	if remote {
+	// Only write remote execution hints when remote execution is enabled.
+	// They are meant for a remote executor, and local-only executors may
+	// reject unknown rule variables.
+	if remote && config.UseRBE() {
 		r.Variables["remote_enabled"] = simpleNinjaString("true")
 		switch params.RemotePlatform {
 		case RemotePlatformDefault:

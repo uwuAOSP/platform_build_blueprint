@@ -70,6 +70,11 @@ const OrderOnlyStringsCacheFile = "order_only_strings.gob"
 type parseRuleParamsConfig interface {
 	IsActionSandboxedBuild() bool
 	UsesExtraDevBuildRbeActions() bool
+
+	// UseRBE reports whether remote execution is enabled. The remote_* rule
+	// variables are hints for a remote executor and are unnecessary, and
+	// sometimes rejected, when actions only run locally.
+	UseRBE() bool
 }
 
 type SandboxedAction struct {

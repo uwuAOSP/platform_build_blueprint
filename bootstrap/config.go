@@ -97,6 +97,9 @@ type BootstrapConfig interface {
 	// UsesExtraDevBuildRbeActions() returns true if this build is running
 	// as a dev build (not CI) and should enable some more Rbe actions.
 	UsesExtraDevBuildRbeActions() bool
+
+	// UseRBE() returns true if remote execution is enabled.
+	UseRBE() bool
 }
 
 type StopBefore int

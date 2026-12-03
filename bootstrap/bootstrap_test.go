@@ -54,6 +54,10 @@ func (t *testConfig) UsesExtraDevBuildRbeActions() bool {
 	return false
 }
 
+func (t *testConfig) UseRBE() bool {
+	return false
+}
+
 var _ BootstrapConfig = &testConfig{}
 
 func TestBootstrap(t *testing.T) {
