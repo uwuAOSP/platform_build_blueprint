@@ -110,7 +110,7 @@ func (m *moduleInfo) restoreModuleBuildActions(ctx *Context) bool {
 		return false
 	}
 	for _, glob := range data.GlobCache {
-		result, err := ctx.glob(glob.Args)
+		result, err := ctx.globForCachedBuildActions(glob.Args)
 		if err != nil {
 			panic(newPanicErrorf(err, "failed to glob for cached module: %s %s %v", m.Name(), glob.Args.Pattern, glob.Args.Excludes))
 		}
@@ -123,6 +123,7 @@ func (m *moduleInfo) restoreModuleBuildActions(ctx *Context) bool {
 			return false
 		}
 	}
+	ctx.recordRestoredBuildActionGlobs(data.GlobCache)
 
 	// Restore the module from the cache.
 	if m.providerInitialValueHashes == nil {

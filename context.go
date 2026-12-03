@@ -163,7 +163,10 @@ type Context struct {
 	context.Context
 
 	// Used for metrics-related event logging.
-	EventHandler *metrics.EventHandler
+	EventHandler       *metrics.EventHandler
+	eventStartedHook   func(string)
+	eventProgressHook  func(string, int, int)
+	moduleProgressHook func(int, int)
 
 	BeforePrepareBuildActionsHook func() error
 
@@ -214,7 +217,9 @@ type Context struct {
 	// cache deps modified to determine whether cachedSortedModuleGroups needs to be recalculated
 	cachedDepsModified bool
 
-	globs syncmap.SyncMap[globKey, globsMapEntry]
+	globs              syncmap.SyncMap[globKey, globsMapEntry]
+	meowSourceGlobs    syncmap.SyncMap[globKey, bool]
+	nonMeowSourceGlobs syncmap.SyncMap[globKey, bool]
 
 	restoredGlobsFromCache map[globKey]pathtools.GlobResult
 	restoredGlobMetrics    pathtools.RestoredGlobsMetrics
@@ -3632,6 +3637,26 @@ func (c *Context) GetWeightedOutputsFromPredicate(predicate func(*WeightedOutput
 	return outputToWeight
 }
 
+// GetModuleNamesWithRules returns the sorted names of modules that have at
+// least one build action using one of the given rules.
+func (c *Context) GetModuleNamesWithRules(rules map[string]struct{}) []string {
+	modules := make(map[string]struct{})
+	for module := range c.iterateAllVariants() {
+		for _, build := range module.actionDefs.buildDefs {
+			if _, found := rules[build.Rule.name()]; found {
+				modules[module.group.name] = struct{}{}
+				break
+			}
+		}
+	}
+	names := make([]string, 0, len(modules))
+	for module := range modules {
+		names = append(names, module)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // PrepareBuildActions generates an internal representation of all the build
 // actions that need to be performed.  This process involves invoking the
 // GenerateBuildActions method on each of the Module objects created during the
@@ -4353,6 +4378,15 @@ func (c *Context) generateModuleBuildActions(config interface{},
 
 	c.BeginEvent("generateModuleBuildActions")
 	defer c.EndEvent("generateModuleBuildActions")
+	var progress *moduleProgressReporter
+	if c.moduleProgressHook != nil {
+		total := 0
+		for range c.iterateAllVariants() {
+			total++
+		}
+		progress = newModuleProgressReporter(total, c.moduleProgressHook)
+		defer progress.finish()
+	}
 	var deps []string
 	var errs []error
 
@@ -4377,6 +4411,9 @@ func (c *Context) generateModuleBuildActions(config interface{},
 
 	visitErrs := parallelVisit(c.iterateAllVariants(), bottomUpVisitor, parallelVisitLimit,
 		func(module *moduleInfo, pause pauseFunc) bool {
+			if progress != nil {
+				defer progress.completed.Add(1)
+			}
 			module.cachedUniqueName = c.nameInterface.UniqueName(newNamespaceContext(module), module.group.name)
 			sanitizedName := toNinjaName(module.cachedUniqueName)
 			sanitizedVariant := toNinjaName(module.variant.name)
@@ -4672,7 +4709,7 @@ func (c *Context) restoreSingleton(info *singletonInfo) {
 	}
 
 	for _, glob := range data.GlobCache {
-		result, err := c.glob(glob.Args)
+		result, err := c.globForCachedBuildActions(glob.Args)
 		if err != nil {
 			panic(newPanicErrorf(err, "failed to glob for cached singleton: %s %s %v", info.name, glob.Args.Pattern, glob.Args.Excludes))
 		}
@@ -6312,11 +6349,28 @@ func (c *Context) GetEventHandler() *metrics.EventHandler {
 }
 
 func (c *Context) BeginEvent(name string) {
+	if c.eventStartedHook != nil {
+		c.eventStartedHook(name)
+	}
 	c.EventHandler.Begin(name)
 }
 
 func (c *Context) EndEvent(name string) {
 	c.EventHandler.End(name)
+}
+
+func (c *Context) SetEventStartedHook(hook func(string)) {
+	c.eventStartedHook = hook
+}
+
+func (c *Context) SetEventProgressHook(hook func(string, int, int)) {
+	c.eventProgressHook = hook
+}
+
+// SetModuleProgressHook enables bounded, sampled progress for interactive UIs.
+// No reporter, counters or polling goroutine are created when this is unset.
+func (c *Context) SetModuleProgressHook(hook func(int, int)) {
+	c.moduleProgressHook = hook
 }
 
 func (c *Context) SetBeforePrepareBuildActionsHook(hookFn func() error) {

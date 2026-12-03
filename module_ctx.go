@@ -582,7 +582,24 @@ func (d *baseModuleContext) Failed() bool {
 }
 
 func (d *baseModuleContext) Glob(args pathtools.GlobArgs) ([]string, error) {
-	result, err := d.context.glob(args)
+	return d.globWithDeps(args, false)
+}
+
+// GlobWithDepsForMeowSource marks a source glob as dynamically refreshed by
+// Runa during Meow builds. It is intentionally not part of ModuleContext so
+// callers outside Soong's source-path helpers retain the standard API.
+func (d *baseModuleContext) GlobWithDepsForMeowSource(args pathtools.GlobArgs) ([]string, error) {
+	return d.globWithDeps(args, true)
+}
+
+func (d *baseModuleContext) globWithDeps(args pathtools.GlobArgs, meowSource bool) ([]string, error) {
+	var result []string
+	var err error
+	if meowSource {
+		result, err = d.context.globForMeowSource(args)
+	} else {
+		result, err = d.context.glob(args)
+	}
 	if err == nil && d.context.incrementalEnabled {
 		hash, err := proptools.CalculateHash(stringList(result))
 		if err != nil {

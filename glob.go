@@ -35,12 +35,56 @@ func verifyGlob(key globKey, args pathtools.GlobArgs, g pathtools.GlobResult) {
 }
 
 func (c *Context) glob(args pathtools.GlobArgs) ([]string, error) {
+	args = normalizedGlobArgs(args)
+	c.nonMeowSourceGlobs.Store(globToKey(args), true)
+	return c.globWithKey(args)
+}
 
+func (c *Context) globForMeowSource(args pathtools.GlobArgs) ([]string, error) {
+	args = normalizedGlobArgs(args)
+	c.meowSourceGlobs.Store(globToKey(args), true)
+	return c.globWithKey(args)
+}
+
+func normalizedGlobArgs(args pathtools.GlobArgs) pathtools.GlobArgs {
 	// Sort excludes so that two globs with the same excludes in a different order reuse the same
 	// key.  Make a copy first to avoid modifying the caller's version.
-	excludes := slices.Clone(args.Excludes)
-	sort.Strings(excludes)
+	args.Excludes = slices.Clone(args.Excludes)
+	sort.Strings(args.Excludes)
+	return args
+}
 
+// Validating a cached module's source list is not a new configuration use of
+// that glob. Preserve the previous (globally checked) source-only classification
+// when its cached declaration is available. A real regular use still calls
+// glob and overrides source-only classification in WriteGlobFile. Otherwise
+// inspect membership without registering a consumer: the cached actions may be
+// rejected, in which case only freshly generated actions own the new glob.
+func (c *Context) globForCachedBuildActions(args pathtools.GlobArgs) ([]string, error) {
+	args = normalizedGlobArgs(args)
+	key := globToKey(args)
+	if previous, ok := c.restoredGlobsFromCache[key]; ok && previous.MeowSourceOnly {
+		return c.globForMeowSource(args)
+	}
+	return c.globWithKey(args)
+}
+
+// recordRestoredBuildActionGlobs commits uses only after all cache validation
+// has succeeded. Unknown or ordinary cached consumers must still invalidate
+// Soong, even if another module dynamically consumes the same glob.
+func (c *Context) recordRestoredBuildActionGlobs(globs []globResultCache) {
+	for _, glob := range globs {
+		args := normalizedGlobArgs(glob.Args)
+		key := globToKey(args)
+		if previous, ok := c.restoredGlobsFromCache[key]; ok && previous.MeowSourceOnly {
+			c.meowSourceGlobs.Store(key, true)
+		} else {
+			c.nonMeowSourceGlobs.Store(key, true)
+		}
+	}
+}
+
+func (c *Context) globWithKey(args pathtools.GlobArgs) ([]string, error) {
 	key := globToKey(args)
 
 	// Prevent whole-tree globs because they are very slow.
@@ -103,7 +147,11 @@ func (c *Context) WriteGlobFile(finalOutFile string, startTime time.Time) error 
 	globs := make([]pathtools.GlobResult, 0, len(globKeys))
 	for _, key := range globKeys {
 		entry, _ := c.globs.Load(key)
-		globs = append(globs, entry.result)
+		result := entry.result
+		_, sourceOnly := c.meowSourceGlobs.Load(key)
+		_, regularUse := c.nonMeowSourceGlobs.Load(key)
+		result.MeowSourceOnly = sourceOnly && !regularUse
+		globs = append(globs, result)
 	}
 
 	globsFile, err := os.Create(finalOutFile + ".globs")
@@ -158,7 +206,11 @@ func (c *Context) RestoreGlobsFromCache(finalOutFile string) error {
 
 	c.restoredGlobsFromCache = make(map[globKey]pathtools.GlobResult, len(globs))
 	for _, glob := range globs {
-		c.restoredGlobsFromCache[globToKey(glob.Args)] = glob
+		key := globToKey(glob.Args)
+		c.restoredGlobsFromCache[key] = glob
+		if glob.MeowSourceOnly {
+			c.meowSourceGlobs.Store(key, true)
+		}
 	}
 
 	return nil

@@ -48,6 +48,10 @@ type Args struct {
 	IncrementalDebugFile           string
 	PartialAnalysisTargets         string
 	PartialAnalysisTargetsFromFile string
+	// ShardNinja enables reusable module Ninja shards for meow. Soong already
+	// writes module build actions as shards, so it only exists to accept the
+	// flag from soong_ui.
+	ShardNinja bool
 }
 
 // RegisterGoModuleTypes adds module types to build tools written in golang
